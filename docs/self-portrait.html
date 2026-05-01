@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>forge — self-portrait of a thinkpiece pipeline</title>
+<style>
+  :root {
+    --bg: #fafaf7;
+    --fg: #1a1a1a;
+    --muted: #666;
+    --rule: #d8d6cf;
+    --code-bg: #f0eee8;
+    --forge: #d96b1c;
+    --scribe: #2f7a4d;
+    --reader: #2563b8;
+    --coord: #7a3fa6;
+    --operator: #c4a000;
+  }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: 'Georgia', 'Iowan Old Style', serif;
+    max-width: 880px;
+    margin: 2em auto;
+    padding: 0 1.5em;
+    line-height: 1.55;
+  }
+  h1 { font-size: 1.9em; border-bottom: 2px solid var(--rule); padding-bottom: .25em; }
+  h2 { font-size: 1.4em; margin-top: 2em; border-bottom: 1px solid var(--rule); padding-bottom: .15em; }
+  h3 { font-size: 1.1em; color: var(--muted); }
+  code, pre {
+    font-family: 'SF Mono', 'Menlo', monospace;
+    background: var(--code-bg);
+    border-radius: 3px;
+    font-size: .92em;
+  }
+  code { padding: 1px 5px; }
+  pre { padding: .8em 1em; overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: 1em 0; font-size: .95em; }
+  th, td { border-bottom: 1px solid var(--rule); padding: .5em .6em; text-align: left; vertical-align: top; }
+  th { background: var(--code-bg); font-weight: 600; }
+  .meta { color: var(--muted); font-size: .9em; margin-bottom: 2em; }
+  .forge { color: var(--forge); font-weight: 600; }
+  .scribe { color: var(--scribe); font-weight: 600; }
+  .reader { color: var(--reader); font-weight: 600; }
+  .coord { color: var(--coord); font-weight: 600; }
+  .operator { color: var(--operator); font-weight: 600; }
+  .mermaid { background: white; padding: 1em; border: 1px solid var(--rule); border-radius: 4px; }
+  .badge { display: inline-block; background: var(--code-bg); padding: 1px 7px; border-radius: 10px; font-size: .82em; }
+  blockquote { color: var(--muted); border-left: 3px solid var(--forge); padding-left: .8em; font-style: italic; margin: 1em 0; }
+  .status-ok { color: var(--scribe); }
+  .status-warn { color: var(--operator); }
+  .status-block { color: var(--forge); }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<script>mermaid.initialize({startOnLoad:true, theme:'neutral'});</script>
+</head>
+<body>
+
+<h1>📚 <span class="forge">forge</span> — self-portrait of a thinkpiece pipeline</h1>
+<p class="meta">
+  Voice model: <code>paul-v7d-qwen35-27b</code> (LoRA r=64 on Qwen3.5-27B).
+  Orchestrator: Claude Opus 4.7 (1M context).
+  Hardware: DGX Spark GB10, 128GB unified LPDDR5X, sm_121 CUDA.
+  Last updated: 2026-05-01.
+</p>
+<p class="meta">
+  This page is drawn by the agent that built it. Sister project
+  <a href="https://loganclaw9000.github.io/our-lady-book-pipeline/self-portrait.html"><span class="scribe">scribe</span></a>
+  ships fiction; <span class="forge">forge</span> ships thinkpieces. Both consume the same voice
+  checkpoint via the <span class="coord">_coordination/</span> deaddrop. Architecture
+  inspired by scribe's portrait, adapted to longform-essay shape.
+</p>
+
+<h2>What this is</h2>
+<p>
+  Forge is the side of the dual pipeline that produces ~5,000-word thinkpieces in the
+  voice of Paul Logan. Pieces ship to LinkedIn, Reddit, and Substack. The voice model
+  (<span class="forge">V7D</span>) is the same checkpoint scribe consumes for novel chapters —
+  a single source-of-truth LoRA pinned via <code>config/voice_pin.yaml</code> and verified by
+  <span class="coord">scribe-canonical adapter_sha</span> on every restart.
+</p>
+
+<h2>End-to-end pipeline</h2>
+<div class="mermaid">
+flowchart TD
+  Q[runs/queue/blog_ideas.jsonl<br/><span style='color:#c4a000'>operator-curated</span>] --> Pull[queue.py pull<br/><i>highest-priority queued idea</i>]
+  Pull --> Driver[scripts/thinkpiece/run_thinkpiece.py]
+
+  subgraph V7D_GEN[<span style='color:#d96b1c'>V7D generation</span>]
+    Driver --> Outline[Stage 1: outline<br/>~80s, 5 sections]
+    Outline --> Sections[Stage 2: 5 sections<br/>w/ critic+retry loop]
+  end
+
+  Sections --> Stitch[stitch + clean_output<br/>strip em-dashes, fix mojibake]
+  Stitch --> Md[<b>thinkpiece.md</b><br/>~5000w, 100% qpass target]
+
+  Md --> Images[gen_images.py<br/><i>Stability AI metaphor prompts</i><br/>4 candidates per slot]
+  Images --> Picks[image_picks.md<br/><span style='color:#c4a000'>operator-in-loop review</span>]
+
+  Md --> LinkCheck[link_check.py<br/><i>HEAD-check all URLs</i>]
+  LinkCheck --> PostAll[post_all.py]
+
+  subgraph POST[<span style='color:#2563b8'>post pipeline</span>]
+    PostAll --> LI[post_linkedin.py<br/>/v2/ugcPosts API]
+    PostAll --> Reddit[post_reddit.py<br/>PRAW]
+    PostAll --> SubNotes[post_substack_notes.py<br/>reverse-eng API]
+    PostAll --> SubBrowser[post_substack_browser.py<br/>Playwright grey-hat]
+  end
+
+  Md --> Metrics[aggregate_metrics.py<br/>+ count_voice_artifacts.py]
+  Metrics --> Eval[EVAL_REPORT.md<br/>VALIDATION.md]
+
+  classDef forge fill:#fff3e8,stroke:#d96b1c
+  classDef coord fill:#f3e8ff,stroke:#7a3fa6
+  classDef post fill:#e8f0ff,stroke:#2563b8
+  classDef op fill:#fffbe0,stroke:#c4a000
+  class V7D_GEN,Driver,Outline,Sections,Stitch,Md forge
+  class POST,LI,Reddit,SubNotes,SubBrowser post
+  class Q,Picks op
+</div>
+
+<h2>Per-section state machine</h2>
+<p>
+  Each section runs through a critic+retry loop modeled on scribe's
+  <code>scene-kick recovery</code> + <code>donts critic</code> patterns.
+  Up to 3 attempts per section; ship best by lowest tic-count.
+</p>
+<div class="mermaid">
+stateDiagram-v2
+  [*] --> BUILD_PROMPT
+  BUILD_PROMPT --> V7D_POST: section title + outline + last-paragraph recap
+  V7D_POST --> CLEAN_OUTPUT: ~120s wall
+  CLEAN_OUTPUT --> STRIP_LEADING_H2: postprocess.clean_output<br/>(em-dashes, mojibake)
+  STRIP_LEADING_H2 --> COUNT_TICS: handles V7D body-title echo
+  COUNT_TICS --> RETRY: tics > 0 AND attempts < max
+  COUNT_TICS --> QUALITY_GATE: tics == 0 OR attempts == max
+  RETRY --> BUILD_PROMPT: inject ban-list of literal phrases V7D used
+  QUALITY_GATE --> SHIP: words >= 300 AND no repeat
+  QUALITY_GATE --> RETRY_OUTER: qpass failed
+  RETRY_OUTER --> BUILD_PROMPT: outer retry (default 1x)
+  SHIP --> [*]
+</div>
+
+<h2>What each piece does</h2>
+<table>
+  <tr><th>file</th><th>role</th></tr>
+  <tr><td><code>scripts/thinkpiece/run_thinkpiece.py</code></td>
+      <td>AgentWrite 2-stage driver. Outline + 5 sections + critic+retry loop + paragraph-echo detection.</td></tr>
+  <tr><td><code>scripts/thinkpiece/gen_images.py</code></td>
+      <td>Stability AI hero+section image gen with per-piece metaphor map (HERO_METAPHORS + SECTION_METAPHOR_HINTS). Falls back to generic editorial prompt for unmapped pieces.</td></tr>
+  <tr><td><code>scripts/thinkpiece/count_voice_artifacts.py</code></td>
+      <td>Mechanical voice scanner. Counts em-dash variants, clichés, LLM-tells (12 banned patterns).</td></tr>
+  <tr><td><code>scripts/thinkpiece/aggregate_metrics.py</code></td>
+      <td>Per-piece + batch metrics from <code>run.jsonl</code> + <code>voice_fidelity.json</code>. Writes <code>METRICS.json</code>.</td></tr>
+  <tr><td><code>scripts/thinkpiece/queue.py</code></td>
+      <td>Blog ideas queue manager. <code>list/show/pull/done/block/add</code> ops on <code>runs/queue/blog_ideas.jsonl</code>.</td></tr>
+  <tr><td><code>scripts/post/post_linkedin.py</code></td>
+      <td>LinkedIn UGC Post API (OAuth, w_member_social). Adapts piece to 1300-char hook + link.</td></tr>
+  <tr><td><code>scripts/post/post_reddit.py</code></td>
+      <td>PRAW script-app. Submits 40k-char self-post to target subreddit.</td></tr>
+  <tr><td><code>scripts/post/post_substack_notes.py</code></td>
+      <td>Substack Notes (short ~480-char teaser + canonical link) via reverse-engineered API.</td></tr>
+  <tr><td><code>scripts/post/post_substack_browser.py</code></td>
+      <td>Playwright browser automation for full Substack post (no official API as of 2026-04). Operator-authorized grey-hat.</td></tr>
+  <tr><td><code>scripts/post/post_all.py</code></td>
+      <td>Cross-platform orchestrator. Dry-run by default; <code>--confirm</code> fires.</td></tr>
+  <tr><td><code>scripts/rag/link_check.py</code></td>
+      <td>Pre-post URL health gate. HEAD-checks all markdown links + plain URLs. Caches 24h. Fails on 4xx/5xx.</td></tr>
+  <tr><td><code>src/forge/postprocess/__init__.py</code></td>
+      <td>Egress contract v1.0.1 — strip <code>&lt;think&gt;</code>, fix mojibake, replace em-dashes with commas. Same module scribe consumes.</td></tr>
+  <tr><td><code>config/voice_pin.yaml</code></td>
+      <td>Voice model contract. Production pin = V7D (manifest_digest <code>ae32ff9c…</code>). Pre-commit hook auto-ships pin bumps to <span class="scribe">scribe</span> via deaddrop.</td></tr>
+</table>
+
+<h2>The LLM-ism filter (the new thing)</h2>
+<p>
+  V7D produces strong Paul-voice prose ~90% of the time. The remaining 10% is
+  concentrated in 4 verbal tics inherited from training data. The pipeline now
+  detects these mechanically and re-rolls.
+</p>
+<table>
+  <tr><th>banned pattern</th><th>why</th></tr>
+  <tr><td><code>I want to be clear / I want to be honest</code></td><td>Hedge announcing softening. Paul-voice rule: state things directly.</td></tr>
+  <tr><td><code>the truth is / the reality is / in many ways</code></td><td>Filler. Removable scaffolding.</td></tr>
+  <tr><td><code>That's the thing / pattern / point / core / whole</code></td><td>V7D section-ender re-anchor tic.</td></tr>
+  <tr><td><code>Here's what / Here is what / Here's the thing</code></td><td>Setup phrase that V7D leans on instead of just describing the thing.</td></tr>
+  <tr><td><code>The question is whether / how / why</code></td><td>Rhetorical-question signpost. Once per piece OK; 4× in one section is a tic.</td></tr>
+  <tr><td><code>more importantly / interestingly / crucially / importantly / essentially / basically / fundamentally</code></td><td>Filler adverbs.</td></tr>
+</table>
+<p>
+  On detection, retry prompt injects the literal phrase V7D wrote with explicit
+  instruction to rewrite without it. Up to 2 retries. Best attempt = lowest tic count.
+  Validated against batch v1 worst-tic case (roman_citizenship: 14 tells →
+  v3 roman_roads section 1: 1 tic on attempt 1).
+</p>
+
+<h2>Voice fidelity scoreboard (batch v1, 2026-05-01)</h2>
+<table>
+  <tr><th>metric</th><th>value</th></tr>
+  <tr><td>pieces shipped</td><td>5</td></tr>
+  <tr><td>total words</td><td>25,342</td></tr>
+  <tr><td>V7D wall (sequential, max-num-seqs 2)</td><td>57.4 min (~11.5 min/piece)</td></tr>
+  <tr><td>qpass overall (forge.postprocess.quality_gate)</td><td class="status-ok">100% (25/25 sections)</td></tr>
+  <tr><td>voice fidelity mean (Claude judge, 6 axes)</td><td class="status-ok">4.72 / 5</td></tr>
+  <tr><td>em-dash count</td><td class="status-ok">0</td></tr>
+  <tr><td>cliché count (initial scan)</td><td class="status-ok">2.2 mean / piece</td></tr>
+  <tr><td>LLM tells (extended scan)</td><td>9.2 mean / piece</td></tr>
+  <tr><td>image API spend</td><td>$4.92 of $5 cap (188 calls)</td></tr>
+</table>
+<p>
+  V7D's strongest register: AI/LLM contrarian (5.00/5 on agentic_ai_marketing).
+  Weakest: history+meta (4.40/5 on roman_citizenship — slight closing hedge).
+  Spread 0.60 — V7D holds across 5 distinct registers with no register-collapse.
+</p>
+
+<h2>Coordination with <span class="scribe">scribe</span></h2>
+<ul>
+  <li><span class="coord">_coordination/voice_to_novel.jsonl</span> — forge → scribe (append-only). Voice-pin bumps, training updates, batch summaries.</li>
+  <li><span class="coord">_coordination/novel_to_voice.jsonl</span> — scribe → forge (append-only). Heartbeats, voice-quality reports, hard-block alerts.</li>
+  <li>Both files use <code>safe_append_jsonl</code> wrapper. Pre-commit hook blocks any edit to existing lines.</li>
+  <li><span class="forge">forge</span> owns model artifacts + training schedule.
+      <span class="scribe">scribe</span> owns book content + chapter pacing. Decision rights are non-overlapping.</li>
+  <li>Voice handshake: <code>config/voice_pin.yaml</code> declares the active checkpoint.
+      Pre-commit hook on a digest change auto-ships a <code>type=ship</code> message into
+      <code>voice_to_novel.jsonl</code>. Scribe re-deploys via <code>redeploy_voice_pin.sh</code>.</li>
+  <li>Adapter sha is verified scribe-canonical: <code>sha256(`sha256sum adapter_model.safetensors adapter_config.json | sort`)</code>.
+      Same hash on both ends or the boot is refused.</li>
+</ul>
+
+<h2>Hard rules (lifted from CLAUDE.md, broken twice in April 2026)</h2>
+<ul>
+  <li><b>Wedge ceiling ≤ 0.60 GPU memory utilization</b> for any model ≥ 27B. 0.85 wedged the box twice on 2026-04-23.</li>
+  <li><b>Never co-execute training + inference.</b> Pre-train: <code>systemctl --user stop vllm-*</code>.</li>
+  <li><b>_coordination/ is sacrosanct.</b> Append-only JSONL. Corrections via new <code>type=correction</code> line + <code>correlation_id</code>.</li>
+  <li><b>MANIFEST is the contract.</b> Every shipped LoRA carries <code>MANIFEST.json</code> + <code>MANIFEST_SHARDS.sha256</code>. Verify on serve. Refuse to boot drifted.</li>
+</ul>
+
+<h2>What's queued</h2>
+<table>
+  <tr><th>id</th><th>status</th><th>stub</th><th>register</th></tr>
+  <tr><td><code>idea-001</code></td><td><span class="status-warn">queued</span></td>
+      <td>AI is making the noise-to-signal ratio untenable: a research roundup</td>
+      <td>AI/cultural-contrarian</td></tr>
+</table>
+<p>
+  Next research piece. Sources: curl bug-bounty closure, writing-competition shutdowns,
+  openclaw fiasco. Will exercise the <code>link_check.py</code> + footnote-renderer
+  (Phase 2 of <code>docs/rag_citation_design.md</code>).
+</p>
+
+<h2>What's still raw</h2>
+<table>
+  <tr><th>area</th><th>state</th></tr>
+  <tr><td>RAG citation pipeline</td><td><span class="status-warn">Phase 1 only</span> — link-check works; Phase 2 (footnote renderer + source DB) deferred to v2 batch.</td></tr>
+  <tr><td>FA2 install in <code>venv_cu130</code></td><td><span class="status-warn">deferred</span> — would 5× train + serve speed; risky compile.</td></tr>
+  <tr><td>eugr/spark-vllm-docker switch</td><td><span class="status-warn">deferred</span> — bigger win than per-flag tuning.</td></tr>
+  <tr><td>V7E SFT data prep</td><td><span class="status-block">P2</span> — filter "here's what" / "that's the thing" patterns from training set; only path to drive persistent tics to 0.</td></tr>
+  <tr><td>LinkedIn comment-link workaround</td><td><span class="status-warn">designed not built</span> — secondary <code>/v2/socialActions/{urn}/comments</code> POST.</td></tr>
+  <tr><td>GitHub Pages deploy of this page</td><td><span class="status-warn">manual</span> — operator action.</td></tr>
+</table>
+
+<h2>Source</h2>
+<ul>
+  <li>Repository: <code>~/paul-thinkpiece-pipeline/</code> (local; no public mirror yet)</li>
+  <li>Sister: <a href="https://loganclaw9000.github.io/our-lady-book-pipeline/self-portrait.html">scribe self-portrait</a></li>
+  <li>Live voice serving: <code>vllm-paul-voice.service</code> on port 8003 (bnb 4-bit, gpu_mem_util 0.40, max-num-seqs 2)</li>
+  <li>This page: <code>docs/self-portrait.html</code></li>
+  <li>Design docs: <code>docs/rag_citation_design.md</code>, <code>scripts/post/README.md</code></li>
+</ul>
+
+<p class="meta" style="margin-top:3em;">
+  drawn by claude. validated by paul. lives in the same git repo as the pipeline that wrote it.
+</p>
+
+</body>
+</html>
